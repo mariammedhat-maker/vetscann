@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VetScan X-ray AI</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: full-width app bar, action strip, then a black radiograph viewer (left) beside a findings panel (right). Dark-only, like a clinical viewer. */
+:root {
+  --bg: #07090d;
+  --bar: #18202c;
+  --panel: #10161e;
+  --panel-2: #151c26;
+  --line: #243041;
+  --fg: #e9eef5;
+  --muted: #8b99ad;
+  --blue: #2a6fd1;
+  --blue-hi: #3a82ea;
+  --good: #30d070;
+  --bad: #ff4b5c;
+  --warn: #ffb224;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 14px; line-height: 1.45; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+/* top bar */
+.topbar { background: var(--bar); margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid #0c1118; }
+.topbar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 48px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .02em; }
+.brand svg { width: 22px; height: 22px; flex: none; }
+.brand small { font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.tabs { display: flex; gap: 4px; }
+.tab { background: none; border: 0; padding: 8px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; cursor: pointer; }
+.tab:hover { color: var(--fg); background: #ffffff0d; }
+.tab[aria-selected="true"] { color: var(--fg); background: #ffffff14; }
+.tab:disabled { opacity: .4; cursor: not-allowed; }
+
+/* action strip */
+.strip { background: var(--blue); }
+.strip .wrap { display: flex; justify-content: flex-end; gap: 4px; min-height: 30px; align-items: center; flex-wrap: wrap; }
+.strip button { background: none; border: 0; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: 8px 12px; cursor: pointer; border-radius: 4px; }
+.strip button:hover { background: #ffffff22; }
+.strip button:disabled { opacity: .5; cursor: not-allowed; background: none; }
+
+/* layout */
+main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 620px; }
+.viewer { background: #000; display: flex; align-items: center; justify-content: center; position: relative; min-height: 420px; padding: 16px; min-width: 0; }
+.panel { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+@media (max-width: 820px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .panel { border-left: 0; border-top: 1px solid var(--line); }
+  .viewer { min-height: 320px; }
+}
+
+/* upload page */
+.drop { width: 100%; max-width: 640px; border: 1.5px dashed #34445b; border-radius: 12px; padding: 48px 24px; text-align: center; background: #0a0e14; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over { border-color: var(--blue-hi); background: #0c121b; }
+.drop svg { width: 44px; height: 44px; color: var(--blue-hi); }
+.drop h2 { margin: 12px 0 4px; font-size: 18px; font-weight: 600; }
+.drop p { margin: 0; color: var(--muted); }
+.drop .fmt { margin-top: 14px; font-family: var(--mono); font-size: 11px; color: #5f6e84; letter-spacing: .05em; }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* image frame */
+.frame { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
+.frame img { display: block; max-width: 100%; max-height: 72vh; border-radius: 4px; }
+.marker { position: absolute; border: 2px solid var(--bad); border-radius: 50%; box-shadow: 0 0 0 1px #0008, 0 0 18px #ff4b5c66; transform: translate(-50%, -50%); }
+.marker::after { content: "Possible fracture"; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 6px; white-space: nowrap; font: 600 11px/1 var(--font); color: #fff; background: var(--bad); padding: 4px 7px; border-radius: 4px; }
+.vmeta { position: absolute; left: 16px; bottom: 12px; font-family: var(--mono); font-size: 11px; color: #7b8aa0; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* panel sections */
+.ph { padding: 16px; border-bottom: 1px solid var(--line); }
+.ph h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.steps li { display: flex; gap: 10px; color: #b9c4d4; }
+.steps b { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #1d2736; display: grid; place-items: center; font: 600 11px var(--font); color: var(--fg); }
+.primary { width: 100%; background: var(--blue); border: 0; color: #fff; font-weight: 600; padding: 12px 14px; border-radius: 8px; cursor: pointer; }
+.primary:hover { background: var(--blue-hi); }
+.primary:disabled { background: #1d2736; color: #5f6e84; cursor: not-allowed; }
+.ghost { width: 100%; background: none; border: 1px solid var(--line); color: var(--muted); padding: 10px 14px; border-radius: 8px; cursor: pointer; margin-top: 8px; }
+.ghost:hover { color: var(--fg); border-color: #3a4b63; }
+.note { font-size: 12px; color: #6f7e93; margin: 12px 0 0; }
+
+/* result card */
+.result { padding: 16px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.verdict { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pill { font-weight: 700; letter-spacing: .08em; font-size: 15px; padding: 7px 14px; border-radius: 999px; border: 1.5px solid currentColor; }
+.pill.fracture { color: var(--bad); background: #ff4b5c14; }
+.pill.normal { color: var(--good); background: #30d07014; }
+.score { text-align: right; }
+.score b { display: block; font-family: var(--mono); font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.score span { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.meter { margin-top: 14px; height: 6px; border-radius: 3px; background: #223044; overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; border-radius: 3px; transition: width .7s cubic-bezier(.2,.7,.2,1); }
+.fracture ~ .meter i, .meter.f i { background: var(--bad); }
+.meter.n i { background: var(--good); }
+.rsub { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+
+/* findings list */
+.list { overflow-y: auto; flex: 1; min-height: 0; max-height: 520px; }
+.group { padding: 14px 16px 6px; text-align: center; font-weight: 700; font-size: 15px; }
+.row { display: grid; grid-template-columns: 38px minmax(0, 1fr) 24px; align-items: center; gap: 10px; margin: 0 12px 6px; padding: 9px 10px; background: #0b1017; border-radius: 6px; }
+.row .code { font-family: var(--mono); font-size: 10px; font-weight: 700; color: #93a2b8; letter-spacing: .04em; }
+.row .name { font-size: 13px; color: #d5dde8; overflow-wrap: anywhere; }
+.row.flag .name { color: #fff; font-weight: 600; }
+.sig { display: flex; align-items: flex-end; gap: 2px; height: 14px; justify-self: end; }
+.sig i { width: 3px; border-radius: 1px; background: #2a3647; }
+.sig i:nth-child(1) { height: 5px; } .sig i:nth-child(2) { height: 8px; } .sig i:nth-child(3) { height: 11px; } .sig i:nth-child(4) { height: 14px; }
+.sig.ok i.on { background: var(--good); }
+.sig.bad i.on { background: var(--bad); }
+.pending .sig i { background: #2a3647; }
+.foot { padding: 12px 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: #6f7e93; }
+
+/* analyzing overlay */
+.busy { position: absolute; inset: 0; background: #000c; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 14px; z-index: 2; }
+.busy.show { display: flex; }
+.spin { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #26354a; border-top-color: var(--blue-hi); animation: sp .8s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+.busy p { margin: 0; color: #b9c4d4; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } .meter i { transition: none; } }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { min-height: 100vh; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#3a82ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V9M9 18V5M14 18v-7M19 18V8"/></svg>
+      <span>VetScan <small>X-ray AI</small></span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Pages">
+      <button class="tab" role="tab" id="tab-upload" aria-selected="true">Upload X-ray</button>
+      <button class="tab" role="tab" id="tab-results" aria-selected="false" disabled>Results</button>
+    </nav>
+  </div>
+</header>
+<div class="strip"><div class="wrap">
+  <button id="btnCopy" disabled>Copy summary</button>
+  <button id="btnNew" disabled>New study</button>
+  <button id="btnCam" disabled>Show heatmap</button>
+</div></div>
+
+<main>
+  <section class="viewer" id="viewer" aria-label="X-ray viewer">
+    <label class="drop" id="drop" for="file">
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+      <h2>Drop an X-ray image here</h2>
+      <p>or click to choose a file from your device</p>
+      <div class="fmt">PNG · JPG · WEBP</div>
+    </label>
+    <div class="frame" id="frame" hidden>
+      <img id="xray" alt="Uploaded X-ray">
+      <div class="marker" id="marker" hidden></div>
+      <img id="cam" alt="Grad-CAM" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.85;pointer-events:none">
+    </div>
+    <div class="vmeta" id="vmeta" hidden></div>
+    <div class="busy" id="busy"><div class="spin"></div><p>Analyzing radiograph…</p></div>
+  </section>
+
+  <aside class="panel" aria-live="polite">
+    <!-- Upload page panel -->
+    <div id="pUpload">
+      <div class="ph">
+        <h3>New study</h3>
+        <ol class="steps">
+          <li><b>1</b><span>Upload a lateral or ventral-dorsal X-ray.</span></li>
+          <li><b>2</b><span>Check the image in the viewer.</span></li>
+          <li><b>3</b><span>Run the analysis to get Fracture / Normal and a confidence score.</span></li>
+        </ol>
+      </div>
+      <div class="ph">
+        <button class="primary" id="btnAnalyze" disabled>Analyze X-ray</button>
+        <button class="ghost" id="btnClear" hidden>Choose another image</button>
+        <p class="note">The image is sent to your local model server for analysis.</p>
+      </div>
+    </div>
+
+    <!-- Results page panel -->
+    <div id="pResults" hidden style="display:flex;flex-direction:column;min-height:0;flex:1">
+      <div class="result">
+        <div class="verdict">
+          <span class="pill" id="pill">NORMAL</span>
+          <div class="score"><b id="score">0%</b><span>Confidence score</span></div>
+        </div>
+        <div class="meter" id="meter"><i id="meterFill"></i></div>
+        <p class="rsub" id="rsub"></p>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="foot">AI-assisted screening result. A veterinarian must review the image before any diagnosis.</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { file: null, url: null, result: null };
+
+  /* ------------------------------------------------------------------
+     MODEL HOOK. Replace the body of analyze() with a call to your own
+     backend (e.g. POST the image, get back {label, confidence, findings}).
+     This demo returns a simulated result so the whole flow can be seen.
+  ------------------------------------------------------------------ */
+  var GROUPS = [
+    { name: "Musculoskeletal", items: [
+      ["ABL", "Aggressive Bone Lesion"], ["APF", "Appendicular Fracture"], ["CID", "Cervical Disc Space Narrowing"],
+      ["PFX", "Pelvic Fracture"], ["SPN", "Spondylosis"], ["TID", "Thoracolumbar Disc Space Narrowing"] ] },
+    { name: "Abdomen", items: [
+      ["GAD", "Gastric Distention"], ["GFB", "Gastric Material"], ["HMG", "Hepatomegaly"], ["SPL", "Splenomegaly"] ] }
+  ];
+
+  function hash(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+  var API_URL = location.protocol === "file:" ? "http://localhost:8000" : "";
+  function analyze(file) {
+    var fd = new FormData(); fd.append("file", file);
+    return fetch(API_URL + "/analyze", { method: "POST", body: fd }).then(function (r) {
+      if (!r.ok) throw new Error("Server error " + r.status);
+      return r.json();
+    });
+  }
+
+  /* ------------------------------ UI ------------------------------ */
+  function setPage(p) {
+    var res = p === "results";
+    $("tab-upload").setAttribute("aria-selected", String(!res));
+    $("tab-results").setAttribute("aria-selected", String(res));
+    $("pUpload").hidden = res;
+    $("pResults").hidden = !res;
+    $("pResults").style.display = res ? "flex" : "none";
+    $("marker").hidden = !(res && state.result && state.result.marker);
+    try { history.replaceState(null, "", "#" + p); } catch (e) {}
+  }
+
+  function showImage(file) {
+    if (state.url) URL.revokeObjectURL(state.url);
+    state.file = file; state.url = URL.createObjectURL(file); state.result = null;
+    $("xray").src = state.url;
+    $("drop").hidden = true; $("frame").hidden = false; $("marker").hidden = true;
+    $("vmeta").hidden = false; $("vmeta").textContent = file.name + " · " + (file.size / 1024 / 1024).toFixed(2) + " MB";
+    $("btnAnalyze").disabled = false; $("btnClear").hidden = false;
+    $("tab-results").disabled = true; $("btnCopy").disabled = true; $("btnNew").disabled = false;
+  }
+
+  function reset() {
+    if (state.url) URL.revokeObjectURL(state.url);
+    state = { file: null, url: null, result: null };
+    $("file").value = "";
+    $("drop").hidden = false; $("frame").hidden = true; $("marker").hidden = true; $("vmeta").hidden = true;
+    $("btnAnalyze").disabled = true; $("btnClear").hidden = true;
+    $("tab-results").disabled = true; $("btnCopy").disabled = true; $("btnNew").disabled = true;
+    setPage("upload");
+  }
+
+  function sig(level, flag) {
+    if (!level) return '<span style="font-size:11px;color:var(--muted);white-space:nowrap">Not evaluated</span>';
+    var s = '<span class="sig ' + (flag ? "bad" : "ok") + '" aria-hidden="true">';
+    for (var i = 1; i <= 4; i++) s += '<i class="' + (i <= level ? "on" : "") + '"></i>';
+    return s + "</span>";
+  }
+
+  function render(r) {
+    var isF = r.label === "Fracture";
+    var pill = $("pill");
+    pill.textContent = r.label.toUpperCase();
+    pill.className = "pill " + (isF ? "fracture" : "normal");
+    $("score").textContent = r.confidence + "%";
+    $("meter").className = "meter " + (isF ? "f" : "n");
+    $("meterFill").style.width = "0";
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $("meterFill").style.width = r.confidence + "%"; }); });
+    $("rsub").textContent = isF
+      ? "Fracture pattern detected with " + r.confidence + "% confidence."
+      : "No fracture detected, " + r.confidence + "% confidence.";
+    var html = "";
+    GROUPS.forEach(function (g) {
+      html += '<div class="group">' + g.name + "</div>";
+      g.items.forEach(function (it) {
+        var f = r.findings[it[0]];
+        html += '<div class="row' + (f.flag ? " flag" : "") + '"><span class="code">' + it[0] + '</span><span class="name">' + it[1] + "</span>" + sig(f.level, f.flag) + "</div>";
+      });
+    });
+    $("list").innerHTML = html;
+    var m = $("marker");
+    if (r.marker) { m.style.left = r.marker.x + "%"; m.style.top = r.marker.y + "%"; m.style.width = r.marker.w + "%"; m.style.height = "0"; m.style.paddingBottom = r.marker.w + "%"; }
+  }
+
+  /* ---------------------------- events ---------------------------- */
+  /* X-ray gate: radiographs are grayscale with deep blacks / bright bone.
+     Colour photos, screenshots, flat images are rejected before analysis.
+     This is a quick heuristic; for production put a real "is this a radiograph?"
+     classifier in your backend as well. */
+  function checkXray(url) {
+    return new Promise(function (resolve) {
+      var im = new Image();
+      im.onerror = function () { resolve({ ok: false, why: "Could not read this image." }); };
+      im.onload = function () {
+        var sc = Math.min(1, 160 / Math.max(im.naturalWidth, im.naturalHeight));
+        var w = Math.max(8, Math.round(im.naturalWidth * sc)), h = Math.max(8, Math.round(im.naturalHeight * sc));
+        var c = document.createElement("canvas"); c.width = w; c.height = h;
+        var ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0, w, h);
+        var d; try { d = ctx.getImageData(0, 0, w, h).data; } catch (e) { return resolve({ ok: true }); }
+        var n = w * h, colorful = 0, extreme = 0, sum = 0, sum2 = 0;
+        for (var i = 0; i < d.length; i += 4) {
+          var r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          var L = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (mx - mn > 30) colorful++;
+          if (L < 40 || L > 215) extreme++;
+          sum += L; sum2 += L * L;
+        }
+        var mean = sum / n, sd = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+        if (colorful / n > 0.10) return resolve({ ok: false, why: "This looks like a colour photo, not an X-ray." });
+        if (sd < 18) return resolve({ ok: false, why: "This image is too flat to be an X-ray." });
+        if (extreme / n < 0.12) return resolve({ ok: false, why: "This does not look like a radiograph (no X-ray contrast)." });
+        resolve({ ok: true });
+      };
+      im.src = url;
+    });
+  }
+
+  function takeFile(f) {
+    if (!f) return;
+    var msg = $("drop").querySelector("p");
+    if (!/^image\//.test(f.type)) { msg.textContent = "That file is not an image. Choose a PNG, JPG or WEBP."; msg.style.color = "var(--bad)"; $("file").value = ""; return; }
+    var u = URL.createObjectURL(f);
+    checkXray(u).then(function (res) {
+      URL.revokeObjectURL(u);
+      if (!res.ok) {
+        msg.textContent = res.why + " Please upload an X-ray image only.";
+        msg.style.color = "var(--bad)";
+        $("file").value = "";
+        return;
+      }
+      msg.textContent = "or click to choose a file from your device"; msg.style.color = "";
+      showImage(f);
+    });
+  }
+  $("file").addEventListener("change", function (e) { takeFile(e.target.files[0]); });
+  var drop = $("drop");
+  ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+  drop.addEventListener("drop", function (e) { takeFile(e.dataTransfer.files[0]); });
+
+  $("btnCam").addEventListener("click", function () {
+    var c = $("cam"); c.hidden = !c.hidden; this.textContent = c.hidden ? "Show heatmap" : "Hide heatmap";
+  });
+  $("btnClear").addEventListener("click", reset);
+  $("btnNew").addEventListener("click", reset);
+  $("tab-upload").addEventListener("click", function () { setPage("upload"); });
+  $("tab-results").addEventListener("click", function () { if (state.result) setPage("results"); });
+
+  $("btnAnalyze").addEventListener("click", function () {
+    if (!state.file) return;
+    $("busy").classList.add("show"); $("btnAnalyze").disabled = true;
+    analyze(state.file).then(function (r) {
+      state.result = r; render(r); $("cam").src = r.heatmap; $("cam").hidden = true; $("btnCam").disabled = false; $("btnCam").textContent = "Show heatmap";
+      $("busy").classList.remove("show"); $("btnAnalyze").disabled = false;
+      $("tab-results").disabled = false; $("btnCopy").disabled = false;
+      setPage("results");
+    }).catch(function (e) {
+      $("busy").classList.remove("show"); $("btnAnalyze").disabled = false;
+      alert("Could not reach the model server. Is it running? (" + e.message + ")");
+    });
+  });
+
+  $("btnCopy").addEventListener("click", function () {
+    var r = state.result; if (!r) return;
+    var txt = "Result: " + r.label + " | Confidence: " + r.confidence + "% | File: " + state.file.name;
+    var b = $("btnCopy");
+    function done(t) { b.textContent = t; setTimeout(function () { b.textContent = "Copy summary"; }, 1600); }
+    try { navigator.clipboard.writeText(txt).then(function () { done("Copied"); }, function () { done("Copy blocked"); }); }
+    catch (e) { done("Copy blocked"); }
+  });
+
+  /* initial pending list so the panel is never empty */
+  (function () {
+    var html = "";
+    GROUPS.forEach(function (g) {
+      html += '<div class="group">' + g.name + "</div>";
+    });
+    $("list").innerHTML = html;
+  })();
+  setPage("upload");
+})();
+</script>
+</body>
+</html>
